@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 title Publicar cambios de Quipu en la web fija
-cd /d "C:\Users\HP VICTUS\.gemini\antigravity\scratch\bodegasmart-quipu"
+cd /d "C:\Users\HP VICTUS\Documents\Millonario\QUIPU"
 
 echo ========================================================
 echo   SUBIENDO CAMBIOS DE QUIPU A LA WEB PERMANENTE...

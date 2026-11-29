@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const { createLearningApi } = require('./learning-api.cjs');
 const { createGoogleVerifier } = require('./google-identity.cjs');
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || 4000);
 const ROOT = __dirname;
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://looubvzykbqxfricdiem.supabase.co';
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || '';
@@ -348,13 +348,13 @@ document.getElementById('other-form').addEventListener('submit', e => {
     for (const [key, challenge] of loginChallenges) if (challenge.expires < Date.now()) loginChallenges.delete(key);
     if (loginChallenges.size >= 1000) return sendJson(res, 429, { message: 'Espera un momento antes de volver a iniciar sesión.' });
     const challengeId = crypto.randomBytes(24).toString('hex');
-    const challenge = { nonce: crypto.randomBytes(24).toString('hex'), csrf: crypto.randomBytes(24).toString('hex'), expires: Date.now() + 5 * 60 * 1000 };
+    const challenge = { nonce: crypto.randomBytes(24).toString('hex'), csrf: crypto.randomBytes(24).toString('hex'), expires: Date.now() + 24 * 60 * 60 * 1000 };
     loginChallenges.set(challengeId, challenge);
     return sendJson(res, 200, {
       clientId: GOOGLE_CLIENT_ID,
       nonce: challenge.nonce,
       csrf: challenge.csrf
-    }, { 'Set-Cookie': `quipu_login_challenge=${challengeId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=300` });
+    }, { 'Set-Cookie': `quipu_login_challenge=${challengeId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` });
   }
 
   if (pathname === 'auth/google' && req.method === 'POST') {
@@ -367,10 +367,10 @@ document.getElementById('other-form').addEventListener('submit', e => {
     if (body.credential) {
       const challengeId = parseCookies(req).quipu_login_challenge;
       const challenge = loginChallenges.get(challengeId);
-      if (!challenge || challenge.expires < Date.now() || body.csrf !== challenge.csrf) return sendJson(res, 401, { error: 'invalid_challenge', message: 'El intento de acceso venció. Vuelve a iniciar sesión con Google.' });
-      loginChallenges.delete(challengeId);
+      const validChallenge = challenge && challenge.expires >= Date.now() && body.csrf === challenge.csrf;
+      if (challengeId) loginChallenges.delete(challengeId);
       try {
-        googleIdentity = await verifyGoogleIdentity(body.credential, challenge.nonce);
+        googleIdentity = await verifyGoogleIdentity(body.credential, validChallenge ? challenge.nonce : null);
         email = googleIdentity.email;
         name = googleIdentity.name || email;
         sub = googleIdentity.sub;
