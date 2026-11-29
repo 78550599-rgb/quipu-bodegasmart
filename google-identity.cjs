@@ -11,7 +11,7 @@ function createGoogleVerifier({clientId,fetcher=fetch,clock=Date.now}){
   const jwk=(await keys()).find(k=>k.kid===header.kid&&k.kty==='RSA');
   if(!jwk||!crypto.verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),crypto.createPublicKey({key:jwk,format:'jwk'}),Buffer.from(parts[2],'base64url')))throw Error('La firma de Google no es válida.');
   const now=Math.floor(clock()/1000);
-  if(!['accounts.google.com','https://accounts.google.com'].includes(payload.iss)||payload.aud!==clientId||!Number.isFinite(payload.exp)||payload.exp<=now||!Number.isFinite(payload.iat)||payload.iat>now+60||(nonce&&payload.nonce!==nonce)||typeof payload.sub!=='string'||!payload.sub||typeof payload.email!=='string'||payload.email_verified!==true)throw Error('La sesión de Google venció o no corresponde a este acceso.');
+  if(!['accounts.google.com','https://accounts.google.com'].includes(payload.iss)||payload.aud!==clientId||!Number.isFinite(payload.exp)||payload.exp<=now||!Number.isFinite(payload.iat)||payload.iat>now+60||payload.nonce!==nonce||typeof nonce!=='string'||!nonce||typeof payload.sub!=='string'||!payload.sub||typeof payload.email!=='string'||payload.email_verified!==true)throw Error('La sesión de Google venció o no corresponde a este acceso.');
   return payload;
  };
 }

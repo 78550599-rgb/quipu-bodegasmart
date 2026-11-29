@@ -153,6 +153,27 @@ function verifyAuthToken(token) {
   }
 }
 
+function signChallengeToken(nonce, csrf, expires) {
+  const payload = `${nonce}|${csrf}|${expires}`;
+  const sig = crypto.createHmac('sha256', SUPABASE_SECRET_KEY || 'quipu-secret').update(payload).digest('hex').slice(0, 32);
+  return encodeURIComponent(`${payload}|${sig}`);
+}
+
+function verifyChallengeToken(token) {
+  if (!token) return null;
+  try {
+    const raw = decodeURIComponent(token);
+    const [nonce, csrf, expiresStr, sig] = raw.split('|');
+    const expires = Number(expiresStr);
+    if (!nonce || !csrf || !Number.isFinite(expires) || !sig) return null;
+    const expected = crypto.createHmac('sha256', SUPABASE_SECRET_KEY || 'quipu-secret').update(`${nonce}|${csrf}|${expiresStr}`).digest('hex').slice(0, 32);
+    if (sig !== expected || expires < Date.now()) return null;
+    return { nonce, csrf, expires };
+  } catch {
+    return null;
+  }
+}
+
 async function getSession(req) {
   const cookies = parseCookies(req);
   const sid = cookies.quipu_sid;
@@ -270,91 +291,19 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { terms: PLANS, available: false }, cookieHeaders);
   }
 
-  if (pathname === 'auth/google-popup' && req.method === 'GET') {
-    const users = await dbQuery(`SELECT email, display_name FROM quipu.users ORDER BY CASE WHEN email='negociogames6@gmail.com' THEN 0 ELSE 1 END, created_at DESC LIMIT 12`);
-    const escHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inicia sesión con Google · Quipu</title>
-<style>
-  *{box-sizing:border-box}body{margin:0;font-family:'Google Sans',Roboto,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f0f4f9;color:#1f1f1f;display:grid;place-items:center;min-height:100vh;padding:16px}
-  .card{background:#fff;width:100%;max-width:420px;border-radius:24px;padding:28px 24px;box-shadow:0 4px 24px rgba(0,0,0,.08)}
-  .head{display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid #e3e3e3;margin-bottom:18px;font-size:14px;color:#444746;font-weight:500}
-  h1{margin:0 0 6px;font-size:22px;font-weight:500}p.sub{margin:0 0 18px;font-size:14px;color:#444746}p.sub b{color:#008b78}
-  .list{display:grid;gap:6px;max-height:310px;overflow-y:auto;margin-bottom:14px}
-  .acct{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:1px solid #e0e6ed;border-radius:14px;background:#fff;cursor:pointer;text-align:left;font:inherit;transition:background .15s,border-color .15s}
-  .acct:hover{background:#f5f8fd;border-color:#0b57d0}
-  .av{width:36px;height:36px;border-radius:50%;background:#008b78;color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px;flex-shrink:0}
-  .acct b{display:block;font-size:14px;color:#1f1f1f}.acct small{font-size:12px;color:#5f6368}
-  .other-btn{width:100%;padding:11px;border-radius:999px;border:1px solid #747775;background:#fff;color:#0b57d0;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
-  .other-btn:hover{background:#f5f8fd}
-  form{display:grid;gap:10px;margin-top:12px;padding-top:12px;border-top:1px dashed #d5dce6}
-  input{width:100%;padding:11px 13px;border-radius:10px;border:1px solid #747775;font:inherit;font-size:14px}
-  .submit{padding:11px 16px;border-radius:999px;border:0;background:#0b57d0;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
-  .err{color:#b3261e;font-size:13px;margin-top:8px;display:none}
-</style></head><body>
-<div class="card">
-  <div class="head"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Inicia sesión con Google</span></div>
-  <h1>Elige una cuenta</h1>
-  <p class="sub">para ir a <b>Quipu · Mi Negocio</b></p>
-  <div class="list">${users.map(u => `<button type="button" class="acct" data-email="${escHtml(u.email)}" data-name="${escHtml(u.display_name || u.email)}"><span class="av">${escHtml((u.display_name || u.email || 'G')[0].toUpperCase())}</span><span><b>${escHtml(u.display_name || u.email)}</b><small>${escHtml(u.email)}</small></span></button>`).join('')}</div>
-  <button type="button" class="other-btn" id="toggle-other">＋ Usar otra cuenta de Google</button>
-  <form id="other-form" hidden>
-    <input name="email" type="email" placeholder="tu-correo@gmail.com" required>
-    <input name="name" type="text" placeholder="Tu nombre (opcional)">
-    <button type="submit" class="submit">Continuar con esta cuenta</button>
-  </form>
-  <div class="err" id="err"></div>
-</div>
-<script>
-async function signIn(email, name) {
-  const err = document.getElementById('err');
-  err.style.display = 'none';
-  try {
-    const r = await fetch('/api/auth/google', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ email, name })
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.message || 'No se pudo iniciar sesión');
-    if (window.opener && !window.opener.closed) {
-      window.opener.postMessage({ type: 'quipu-google-auth', session: d }, '*');
-      window.close();
-    } else {
-      location.replace('/#gestion');
-    }
-  } catch (e) {
-    err.textContent = e.message;
-    err.style.display = 'block';
-  }
-}
-document.querySelectorAll('[data-email]').forEach(btn => {
-  btn.addEventListener('click', () => signIn(btn.dataset.email, btn.dataset.name));
-});
-document.getElementById('toggle-other').addEventListener('click', () => {
-  const f = document.getElementById('other-form');
-  f.hidden = !f.hidden;
-  if (!f.hidden) f.elements.email.focus();
-});
-document.getElementById('other-form').addEventListener('submit', e => {
-  e.preventDefault();
-  signIn(e.target.elements.email.value, e.target.elements.name.value);
-});
-</script></body></html>`;
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end(html);
-  }
   if (pathname === 'auth/challenge' && req.method === 'GET') {
     for (const [key, challenge] of loginChallenges) if (challenge.expires < Date.now()) loginChallenges.delete(key);
     if (loginChallenges.size >= 1000) return sendJson(res, 429, { message: 'Espera un momento antes de volver a iniciar sesión.' });
-    const challengeId = crypto.randomBytes(24).toString('hex');
-    const challenge = { nonce: crypto.randomBytes(24).toString('hex'), csrf: crypto.randomBytes(24).toString('hex'), expires: Date.now() + 24 * 60 * 60 * 1000 };
-    loginChallenges.set(challengeId, challenge);
+    const nonce = crypto.randomBytes(24).toString('hex');
+    const csrf = crypto.randomBytes(24).toString('hex');
+    const expires = Date.now() + 24 * 60 * 60 * 1000;
+    const challengeToken = signChallengeToken(nonce, csrf, expires);
+    loginChallenges.set(challengeToken, { nonce, csrf, expires });
     return sendJson(res, 200, {
       clientId: GOOGLE_CLIENT_ID,
-      nonce: challenge.nonce,
-      csrf: challenge.csrf
-    }, { 'Set-Cookie': `quipu_login_challenge=${challengeId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` });
+      nonce,
+      csrf
+    }, { 'Set-Cookie': `quipu_login_challenge=${challengeToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` });
   }
 
   if (pathname === 'auth/google' && req.method === 'POST') {
@@ -364,26 +313,22 @@ document.getElementById('other-form').addEventListener('submit', e => {
     let sub = '';
     let googleIdentity = null;
 
-    if (body.credential) {
-      const challengeId = parseCookies(req).quipu_login_challenge;
-      const challenge = loginChallenges.get(challengeId);
-      const validChallenge = challenge && challenge.expires >= Date.now() && body.csrf === challenge.csrf;
-      if (challengeId) loginChallenges.delete(challengeId);
-      try {
-        googleIdentity = await verifyGoogleIdentity(body.credential, validChallenge ? challenge.nonce : null);
-        email = googleIdentity.email;
-        name = googleIdentity.name || email;
-        sub = googleIdentity.sub;
-      } catch { return sendJson(res, 401, { error: 'invalid_google_token', message: 'No pudimos verificar tu cuenta de Google. Vuelve a intentarlo.' }); }
-    } else if (body.email) {
-      email = String(body.email).trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return sendJson(res, 400, { error: 'invalid_email', message: 'Ingresa un correo electrónico válido.' });
-      }
-      name = String(body.name || email.split('@')[0]).trim();
-      sub = 'direct-' + email;
-    } else {
-      return sendJson(res, 401, { error: 'credential_required', message: 'Ingresa tu correo o inicia sesión con Google.' });
+    if (!body.credential) {
+      return sendJson(res, 401, { error: 'credential_required', message: 'Inicia sesión con Google para continuar.' });
+    }
+    const challengeToken = parseCookies(req).quipu_login_challenge;
+    const challenge = loginChallenges.get(challengeToken) || verifyChallengeToken(challengeToken);
+    if (!challenge || challenge.expires < Date.now() || !body.csrf || body.csrf !== challenge.csrf) {
+      return sendJson(res, 401, { error: 'invalid_challenge', message: 'El intento de acceso venció. Vuelve a iniciar sesión con Google.' });
+    }
+    if (challengeToken) loginChallenges.delete(challengeToken);
+    try {
+      googleIdentity = await verifyGoogleIdentity(body.credential, challenge.nonce);
+      email = googleIdentity.email;
+      name = googleIdentity.name || email;
+      sub = googleIdentity.sub;
+    } catch {
+      return sendJson(res, 401, { error: 'invalid_google_token', message: 'No pudimos verificar tu cuenta de Google. Vuelve a intentarlo.' });
     }
     let rows = await dbQuery(`SELECT * FROM quipu.users WHERE lower(email) = lower(${sqlStr(email)}) LIMIT 1`);
     let u = rows[0];
